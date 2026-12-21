@@ -1213,6 +1213,160 @@ static void check_3ds(void) {
     root_free(&root);
 }
 
+/* Some listed path holds `part`. */
+static bool root_spells(const mem_root *root, const char *part) {
+    for (size_t i = 0; i < root->count; i++) {
+        if (strstr(root->files[i].path, part)) return true;
+    }
+    return false;
+}
+
+/* Azahar names an extdata folder in upper case hex (GetExtSaveDataPath in
+ * core/file_sys/archive_extsavedata.cpp at 1bd6531, "{:08X}"), so a title
+ * whose extdata id holds a letter has a folder such as 00001A04. Collect takes
+ * it, restore writes into it and makes it where there is none, a title that
+ * keeps everything in extdata has a save, and a folder a restore spelled in
+ * lower case keeps its spelling. */
+static void check_3ds_extdata_case(void) {
+    mem_root root = {0};
+    put_text(&root, CTR_TITLE "00040000/001a0400/data/00000001/main", "save");
+    put_text(&root, CTR_TITLE "00040000/001a0400/data/00000001.metadata", "meta");
+    put_text(&root, CTR_EXT "00001A04/user/course000", "course");
+    put_text(&root, CTR_EXT "00001A04/metadata", "ext meta");
+    game g;
+    make_game(&g, &root, "azahar", "3ds", "00040000/001a0400");
+    sigil_sync_result *r = NULL;
+    expect_rc("3ds upper case extdata collect", collect(&g, &r), SIGIL_OK);
+    if (!unit_has(r, "00040000/001a0400/extdata/user/course000") || !unit_has(r, "00040000/001a0400/extdata/metadata") ||
+        !unit_all(r, "00040000/001a0400/", NULL, 4)) {
+        fail("3ds upper case extdata collect", "the save, its metadata and its extdata");
+    }
+
+    /* Restore writes into the folder that is there, and makes no second one. */
+    mem_root there = {0};
+    put_text(&there, CTR_EXT "00001A04/user/course000", "older course");
+    put_text(&there, CTR_EXT "00001A04/metadata", "ext meta");
+    game t;
+    make_game(&t, &there, "azahar", "3ds", "00040000/001a0400");
+    t.req.overwrite_local = 1;
+    sigil_sync_result *w = NULL;
+    expect_rc("3ds restore into upper case extdata", restore(&t, r, &w), SIGIL_OK);
+    if (!root_holds(&there, CTR_EXT "00001A04/user/course000", "course") || root_spells(&there, "00001a04")) {
+        fail("3ds restore into upper case extdata", "wrote beside the emulator's folder");
+    }
+    sigil_sync_result_free(w);
+
+    /* With no folder there, restore makes the one the emulator makes. */
+    mem_root fresh = {0};
+    make_game(&t, &fresh, "azahar", "3ds", "00040000/001a0400");
+    w = NULL;
+    expect_rc("3ds restore makes upper case extdata", restore(&t, r, &w), SIGIL_OK);
+    if (!root_holds(&fresh, CTR_EXT "00001A04/user/course000", "course") || root_spells(&fresh, "00001a04")) {
+        fail("3ds restore makes upper case extdata", "folder name");
+    }
+    sigil_sync_result_free(w);
+
+    /* A title with no data/ folder that keeps its save in extdata has a save. */
+    mem_root ext_only = {0};
+    put_text(&ext_only, CTR_EXT "00001B87/user/minecraftWorlds/w/level.dat", "world");
+    put_text(&ext_only, CTR_EXT "00001B88/user/other", "another title's");
+    make_game(&g, &ext_only, "azahar", "3ds", "00040000/001b8700");
+    sigil_sync_result *x = NULL;
+    expect_rc("3ds extdata only collect", collect(&g, &x), SIGIL_OK);
+    if (!unit_has(x, "00040000/001b8700/extdata/user/minecraftWorlds/w/level.dat") ||
+        !unit_all(x, "00040000/001b8700/", NULL, 1)) {
+        fail("3ds extdata only collect", "the extdata, nothing else");
+    }
+    mem_root ext_fresh = {0};
+    make_game(&t, &ext_fresh, "azahar", "3ds", "00040000/001b8700");
+    w = NULL;
+    expect_rc("3ds extdata only restore", restore(&t, x, &w), SIGIL_OK);
+    if (!root_holds(&ext_fresh, CTR_EXT "00001B87/user/minecraftWorlds/w/level.dat", "world") || ext_fresh.count != 1) {
+        fail("3ds extdata only restore", "files");
+    }
+    sigil_sync_result_free(w);
+
+    /* A unit from before carries data/ alone: the extdata there stays. */
+    const char *const data_only[] = { "00040000/001a0400/data/00000001/main", "older" };
+    sigil_sync_result *partial = unit_of(data_only, 1);
+    make_game(&g, &root, "azahar", "3ds", "00040000/001a0400");
+    g.req.overwrite_local = 1;
+    w = NULL;
+    expect_rc("3ds data unit beside upper case extdata", restore(&g, partial, &w), SIGIL_OK);
+    if (!root_holds(&root, CTR_EXT "00001A04/user/course000", "course") ||
+        !root_holds(&root, CTR_TITLE "00040000/001a0400/data/00000001/main", "older")) {
+        fail("3ds data unit beside upper case extdata", "files");
+    }
+    sigil_sync_result_free(w);
+    unit_of_free(partial);
+
+    /* Argosy's uploads from before it used sigil go into the same folder. */
+    const char *const old_pairs[] = {
+        "data/00000001/main", "save", "data/00000001.metadata", "meta",
+        "extdata/user/course000", "course", "extdata/metadata", "ext meta",
+    };
+    sigil_sync_result *old = unit_of(old_pairs, 4);
+    mem_root from_old = {0};
+    make_game(&t, &from_old, "azahar", "3ds", "00040000/001a0400");
+    w = NULL;
+    expect_rc("3ds argosy upload, upper case extdata", restore(&t, old, &w), SIGIL_OK);
+    if (!roots_same(&from_old, &fresh) || root_spells(&from_old, "00001a04")) {
+        fail("3ds argosy upload, upper case extdata", "restores other files than sigil's unit");
+    }
+    sigil_sync_result_free(w);
+    unit_of_free(old);
+
+    /* A folder a restore made in lower case is the game's, and a restore keeps
+     * writing there: storage that ignores case holds one folder under both
+     * names, and a second spelling would remove what it had just written. */
+    mem_root lower = {0};
+    put_text(&lower, CTR_EXT "00001a04/user/course000", "older course");
+    put_text(&lower, CTR_EXT "00001a04/metadata", "ext meta");
+    make_game(&g, &lower, "azahar", "3ds", "00040000/001a0400");
+    sigil_sync_result *l = NULL;
+    expect_rc("3ds lower case extdata collect", collect(&g, &l), SIGIL_OK);
+    if (!unit_has(l, "00040000/001a0400/extdata/user/course000")) fail("3ds lower case extdata collect", "extdata");
+    sigil_sync_result_free(l);
+    g.req.overwrite_local = 1;
+    w = NULL;
+    expect_rc("3ds restore into lower case extdata", restore(&g, r, &w), SIGIL_OK);
+    if (!root_holds(&lower, CTR_EXT "00001a04/user/course000", "course") || root_spells(&lower, "00001A04") ||
+        lower.removes != 0) {
+        fail("3ds restore into lower case extdata", "wrote to another spelling");
+    }
+    sigil_sync_result_free(w);
+
+    /* Where storage keeps both spellings apart, the emulator's is the save. */
+    mem_root both = {0};
+    put_text(&both, CTR_EXT "00001a04/user/course000", "stale course");
+    put_text(&both, CTR_EXT "00001A04/user/course000", "course");
+    make_game(&g, &both, "azahar", "3ds", "00040000/001a0400");
+    l = NULL;
+    expect_rc("3ds extdata in both spellings", collect(&g, &l), SIGIL_OK);
+    if (!unit_all(l, "00040000/001a0400/extdata/", NULL, 1)) fail("3ds extdata in both spellings", "took both folders");
+    mem_root from_both = {0};
+    make_game(&t, &from_both, "azahar", "3ds", "00040000/001a0400");
+    w = NULL;
+    expect_rc("3ds extdata in both spellings, restore", restore(&t, l, &w), SIGIL_OK);
+    if (!root_holds(&from_both, CTR_EXT "00001A04/user/course000", "course")) {
+        fail("3ds extdata in both spellings", "took the stale folder");
+    }
+    sigil_sync_result_free(w);
+    sigil_sync_result_free(l);
+    root_free(&from_both);
+    root_free(&both);
+
+    sigil_sync_result_free(x);
+    sigil_sync_result_free(r);
+    root_free(&lower);
+    root_free(&from_old);
+    root_free(&ext_fresh);
+    root_free(&ext_only);
+    root_free(&fresh);
+    root_free(&there);
+    root_free(&root);
+}
+
 /* ---- PSP -------------------------------------------------------------------------- */
 
 /* A PARAM.SFO holding one empty string entry per key. */
@@ -1605,6 +1759,7 @@ int main(void) {
     check_ryujinx();
     check_ryujinx_first_run();
     check_3ds();
+    check_3ds_extdata_case();
     check_save_base();
     check_resolve();
     check_list_profiles();

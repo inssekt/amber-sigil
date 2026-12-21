@@ -132,9 +132,11 @@ static bool save_id_fits(const sigil_profile_root *p, const char *name) {
     return p->prefix ? strncmp(name, p->save_id, n) == 0 : strcmp(name, p->save_id) == 0;
 }
 
-/* A 3DS title's extra data folder: the low half of its id shifted right 8
- * bits, as 8 lowercase hex digits (00113200 gives 00001132); "" when the
- * save id has no hex low half. */
+/* A 3DS title's extra data folder as the emulator names it: the low half of
+ * its id shifted right 8 bits, as 8 upper case hex digits (00113200 gives
+ * 00001132, 001a0400 gives 00001A04; Azahar
+ * core/file_sys/archive_extsavedata.cpp GetExtSaveDataPath at 1bd6531,
+ * "{:08X}"); "" when the save id has no hex low half. */
 static void extdata_id_of(const char *save_id, char out[16]) {
     const char *low = strrchr(save_id, '/');
     low = low ? low + 1 : save_id;
@@ -144,7 +146,7 @@ static void extdata_id_of(const char *save_id, char out[16]) {
         out[0] = '\0';
         return;
     }
-    snprintf(out, 16, "%08lx", value >> 8);
+    snprintf(out, 16, "%08lX", value >> 8);
 }
 
 /* The folder a walk bound is the game's: by its save id, or by the extdata id
@@ -152,15 +154,13 @@ static void extdata_id_of(const char *save_id, char out[16]) {
  * older unit's, stands for the game. Fills in whichever `v` lacks, so a
  * template with any of them expands. */
 static bool game_fits(const sigil_profile_root *p, folder_vars *v) {
-    char extdata[16];
-    extdata_id_of(p->save_id, extdata);
     if (!p->save_id[0]) return false;
     if (v->category[0] && strcmp(v->category, p->category) != 0) return false;
     if (!v->category[0]) snprintf(v->category, sizeof(v->category), "%s", p->category);
     if (v->save_id[0] && !save_id_fits(p, v->save_id)) return false;
-    if (!v->save_id[0] && v->extdata_id[0] && strcmp(v->extdata_id, extdata) != 0) return false;
+    if (!v->save_id[0] && v->extdata_id[0] && strcmp(v->extdata_id, p->extdata_id) != 0) return false;
     if (!v->save_id[0]) snprintf(v->save_id, sizeof(v->save_id), "%s", p->save_id);
-    if (!v->extdata_id[0]) snprintf(v->extdata_id, sizeof(v->extdata_id), "%s", extdata);
+    if (!v->extdata_id[0]) snprintf(v->extdata_id, sizeof(v->extdata_id), "%s", p->extdata_id);
     return true;
 }
 
@@ -942,6 +942,28 @@ static void pick(sigil_profile_root *p, const char *id) {
     snprintf(p->profile, sizeof(p->profile), "%s", id);
 }
 
+/* The game's extdata folder as the listing spells it: an extdata id is hex,
+ * so its case doesn't count, and restore writes into the folder that is there,
+ * since storage that ignores case holds one folder under both spellings. The
+ * emulator's own spelling wins where both are listed. */
+static void listed_extdata_id(sigil_profile_root *p) {
+    char found[sizeof(p->extdata_id)] = "";
+    for (size_t i = 0; i < p->req->listing_count && p->extdata_id[0]; i++) {
+        char path[SIGIL_SAVE_PATH_MAX];
+        if (!p->req->listing[i] || !to_base(p, p->req->listing[i], path)) continue;
+        for (size_t a = 0; a < p->row->area_count; a++) {
+            folder_vars v;
+            const char *rest = NULL;
+            if (!in_folder(p->row, p->row->areas[a].template_, path, &v, &rest) || !v.extdata_id[0]) continue;
+            if (strcmp(v.extdata_id, p->extdata_id) == 0) return;
+            if (!found[0] && strcasecmp(v.extdata_id, p->extdata_id) == 0) {
+                snprintf(found, sizeof(found), "%s", v.extdata_id);
+            }
+        }
+    }
+    if (found[0]) snprintf(p->extdata_id, sizeof(p->extdata_id), "%s", found);
+}
+
 int sigil_profile_root_open(const sigil_save_request *req, const sigil_layout_profiles *row, sigil_profile_root *p,
                             char problem[SIGIL_SAVE_PATH_MAX]) {
     memset(p, 0, sizeof(*p));
@@ -955,6 +977,7 @@ int sigil_profile_root_open(const sigil_save_request *req, const sigil_layout_pr
                  slash ? p->save_id : row->category);
         if (slash) memmove(p->save_id, slash + 1, strlen(slash + 1) + 1);
     }
+    extdata_id_of(p->save_id, p->extdata_id);
 
     size_t at = 0;
     if (req->root_path && find_top(req->root_path, row->top, &at)) {
@@ -964,6 +987,7 @@ int sigil_profile_root_open(const sigil_save_request *req, const sigil_layout_pr
         int rc = find_above(p, problem);
         if (rc != SIGIL_OK) return rc;
     }
+    listed_extdata_id(p);
 
     int rc = SIGIL_OK;
     if (row->fixed_profile) add_profile(p, row->fixed_profile, "");
