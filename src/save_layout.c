@@ -415,9 +415,10 @@ static const char *const RYUJINX_SUBDIRS[] = { "bis/user/save", "bis/system/save
  * sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/data/ holds the save as
  * 00000001/ and 00000001.metadata beside it, both ids all zeros. {save_id} is
  * the title id as those two folders. The title's extdata sits under
- * extdata/00000000/, named by {extdata_id}; a unit may leave it out. The 3DS
- * has no user accounts. Argosy's units from before sigil hold the two folders
- * as data/ and extdata/. */
+ * extdata/00000000/, named by {extdata_id} in upper case hex
+ * (core/file_sys/archive_extsavedata.cpp GetExtSaveDataPath); a unit may
+ * leave it out. The 3DS has no user accounts. Argosy's units from before
+ * sigil hold the two folders as data/ and extdata/. */
 static const sigil_layout_area CTR_AREAS[] = {
     { "sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/{save_id}/data/",
       "{save_id}/data/", SIGIL_SAVE_AREA_DEVICE, false, "data/", false },
@@ -511,13 +512,18 @@ static const sigil_layout_member MUPEN64PLUS_MEMBERS[] = {
 
 /* M64Plus FZ (mupen64plus-ae GamePrefs.java getGameDataPath, setGameDirs):
  * GameData/{header} {country} {md5}/SramData/, or GameData/{md5}/ where the
- * file system can't hold that name; the files inside carry FZ's database
- * name. The client reaches the copy FZ keeps in the user's chosen folder. */
+ * file system can't hold that name, the MD5 in upper case (util/FileUtil.java
+ * convertHashToString at 33bf702); the files inside carry FZ's database name.
+ * FZ finds the folder by that exact name (CoreService.java
+ * copyGameContentsFromSdCard, DocumentFile.findFile): given the MD5 in lower
+ * case, FZ 3.0.332 on Android 13 read nothing from it and wrote a second
+ * folder, "... (1)", so only FZ's spelling is the game's. The
+ * client reaches the copy FZ keeps in the user's chosen folder. */
 static const sigil_layout_member M64PLUS_FZ_MEMBERS[] = {
-    M("GameData/*{n64_md5_lower}/SramData/*.eep", PRIMARY),
-    M("GameData/*{n64_md5_lower}/SramData/*.sra", PRIMARY),
-    M("GameData/*{n64_md5_lower}/SramData/*.fla", PRIMARY),
-    M("GameData/*{n64_md5_lower}/SramData/*.mpk", SIDECAR),
+    M("GameData/*{n64_md5}/SramData/*.eep", PRIMARY),
+    M("GameData/*{n64_md5}/SramData/*.sra", PRIMARY),
+    M("GameData/*{n64_md5}/SramData/*.fla", PRIMARY),
+    M("GameData/*{n64_md5}/SramData/*.mpk", SIDECAR),
 };
 static const char *const M64PLUS_FZ_SUBDIRS[] = { "GameData" };
 

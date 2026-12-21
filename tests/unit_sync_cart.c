@@ -2,8 +2,9 @@
 /* What the cartridge converters share (sync_cart.c and the suffix tests in
  * sigil_util.h), through collect and restore: each converter names its unit
  * for the content with its own extension, the file is the row's primary
- * member, an empty file holds no save, and N64 takes an emulator file's
- * extension in either case. */
+ * member, an empty file holds no save, N64 takes an emulator file's
+ * extension in either case, and M64Plus FZ's game folder is found under the
+ * spelling FZ gives it. */
 #include "legacy_units.h"
 #include <stdio.h>
 
@@ -170,6 +171,80 @@ static void check_primary_member(void) {
     }
 }
 
+#define FZ_MD5_UPPER "06B58673F7D31C56F8FE8186E86F6BD6"
+#define FZ_MD5_LOWER "06b58673f7d31c56f8fe8186e86f6bd6"
+#define FZ_UPPER     "GameData/CASTLEVANIA (U) " FZ_MD5_UPPER "/SramData/Castlevania (U) (V1.2) [!].eep"
+#define FZ_LOWER     "GameData/CASTLEVANIA (U) " FZ_MD5_LOWER "/SramData/Castlevania (U) (V1.2) [!].eep"
+
+/* One sync of an M64Plus FZ game whose result carries `md5`. */
+static int fz_sync(mem_root *root, const char *md5, const uint8_t *unit, size_t len, sigil_sync_result **out) {
+    game g;
+    make_game(&g, root, "n64", "m64plus_fz", "Castlevania (U) (V1.2) [!].z64", 0);
+    snprintf(g.result.n64_header, sizeof(g.result.n64_header), "%s", "CASTLEVANIA");
+    snprintf(g.result.n64_md5, sizeof(g.result.n64_md5), "%s", md5);
+    return unit ? sigil_restore(&g.req, unit, len, out) : sigil_collect(&g.req, out);
+}
+
+/* M64Plus FZ names a game's folder with the ROM's MD5 in upper case
+ * (mupen64plus-ae util/FileUtil.java convertHashToString at 33bf702,
+ * toUpperCase( Locale.US )), as FZ 3.0.332 named Castlevania's on an AYN
+ * Thor: collect reads that folder and restore writes into it. A folder with
+ * the MD5 in lower case is one FZ doesn't read (it wrote a second folder
+ * beside one), so collect takes nothing from it and restore leaves it. */
+static void check_m64plus_fz_case(void) {
+    uint8_t eep[0x200], blank[0x800];
+    memset(eep, 0x33, sizeof(eep));
+    memset(blank, 0xFF, sizeof(blank));
+
+    mem_root fz = {0};
+    root_put(&fz, FZ_UPPER, eep, sizeof(eep));
+    sigil_sync_result *unit = NULL;
+    if (fz_sync(&fz, FZ_MD5_UPPER, NULL, 0, &unit) != SIGIL_OK || !unit || !unit->data) {
+        fail("m64plus_fz upper case folder", "collect reads the save in FZ's own folder");
+        sigil_sync_result_free(unit);
+        root_free(&fz);
+        return;
+    }
+
+    /* A result whose MD5 was handed in lower case names the same folder. */
+    sigil_sync_result *again = NULL;
+    if (fz_sync(&fz, FZ_MD5_LOWER, NULL, 0, &again) != SIGIL_OK || !again || !again->data ||
+        strcmp(again->identity_hash, unit->identity_hash) != 0) {
+        fail("m64plus_fz lower case md5 in the result", "names FZ's upper case folder");
+    }
+    sigil_sync_result_free(again);
+
+    mem_root there = {0};
+    root_put(&there, FZ_UPPER, blank, sizeof(blank));
+    sigil_sync_result *w = NULL;
+    mem_file *f = NULL;
+    if (fz_sync(&there, FZ_MD5_UPPER, unit->data, unit->len, &w) != SIGIL_OK || !(f = root_find(&there, FZ_UPPER)) ||
+        f->len != 0x800 || memcmp(f->data, eep, sizeof(eep)) != 0 || there.count != 1) {
+        fail("m64plus_fz restore into upper case folder", "writes FZ's file in FZ's folder");
+    }
+    sigil_sync_result_free(w);
+
+    mem_root lower = {0};
+    root_put(&lower, FZ_LOWER, eep, sizeof(eep));
+    sigil_sync_result *none = NULL;
+    if (fz_sync(&lower, FZ_MD5_UPPER, NULL, 0, &none) != SIGIL_OK || !none || none->data) {
+        fail("m64plus_fz lower case folder", "collect takes no save from a folder FZ doesn't read");
+    }
+    sigil_sync_result_free(none);
+    w = NULL;
+    int rc = fz_sync(&lower, FZ_MD5_UPPER, unit->data, unit->len, &w);
+    f = root_find(&lower, FZ_LOWER);
+    if (rc != SIGIL_ERR_NO_TARGET || lower.count != 1 || !f || f->len != sizeof(eep) || memcmp(f->data, eep, sizeof(eep))) {
+        fail("m64plus_fz restore beside lower case folder", "refused with nothing written");
+    }
+    sigil_sync_result_free(w);
+
+    root_free(&lower);
+    root_free(&there);
+    sigil_sync_result_free(unit);
+    root_free(&fz);
+}
+
 static void check_suffixes(void) {
     if (!sigil_ends_with("Game.srm", ".srm") || sigil_ends_with("Game.SRM", ".srm") || sigil_ends_with("srm", ".srm") ||
         sigil_ends_with(NULL, ".srm")) {
@@ -186,6 +261,7 @@ int main(void) {
     check_empty();
     check_n64_case();
     check_primary_member();
+    check_m64plus_fz_case();
     check_suffixes();
     printf("cart sync: %d failures\n", g_fails);
     return g_fails ? 1 : 0;

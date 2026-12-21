@@ -1029,7 +1029,7 @@ static void test_alternates(void) {
 
 #define N64_MD5     "FA27089C425DBAB99F19245C5C997613"
 #define N64_MD5_N64 "10C93DD78B695CD32B6938534ED0EDD5"
-#define FZ_GAME     "GameData/1080 SNOWBOARDING (JU) fa27089c425dbab99f19245c5c997613/"
+#define FZ_GAME     "GameData/1080 SNOWBOARDING (JU) " N64_MD5 "/"
 #define PJ64_GAME   "Save/1080 SNOWBOARDING-" N64_MD5_N64 "/"
 
 static void expect_n64(const char *what, const char *layout, uint32_t version, const char *header,
@@ -1077,20 +1077,22 @@ static void test_n64_standalone(void) {
     expect_n64("mupen64plus by the hash suffix", "mupen64plus_standalone", SIGIL_RESULT_V4, "1080 SNOWBOARDING", NULL, 0,
                mupen, 6, mupen_want, 2);
 
+    /* FZ spells the folder's MD5 in upper case; one in lower case isn't the game's. */
     const char *fz[] = {
         FZ_GAME "SramData/1080 Snowboarding (JU) [!].eep",
         FZ_GAME "SramData/1080 Snowboarding (JU) [!].mpk",
         FZ_GAME "AutoSaves/2026-10-05.sav",
-        "GameData/fa27089c425dbab99f19245c5c997613/SramData/1080 Snowboarding (JU) [!].sra",
+        "GameData/" N64_MD5 "/SramData/1080 Snowboarding (JU) [!].sra",
         "GameData/OTHER GAME (U) 00000000000000000000000000000000/SramData/Other.eep",
         "GameData/1080 Snowboarding (JU) [!].eep",
+        "GameData/1080 SNOWBOARDING (JU) fa27089c425dbab99f19245c5c997613/SramData/1080 Snowboarding (JU) [!].fla",
     };
     const char *fz_want[] = {
         FZ_GAME "SramData/1080 Snowboarding (JU) [!].eep",
-        "GameData/fa27089c425dbab99f19245c5c997613/SramData/1080 Snowboarding (JU) [!].sra",
+        "GameData/" N64_MD5 "/SramData/1080 Snowboarding (JU) [!].sra",
         FZ_GAME "SramData/1080 Snowboarding (JU) [!].mpk",
     };
-    expect_n64("m64plus fz by the folder's hash", "m64plus_fz", SIGIL_RESULT_V4, "1080 SNOWBOARDING", NULL, 0, fz, 6,
+    expect_n64("m64plus fz by the folder's hash", "m64plus_fz", SIGIL_RESULT_V4, "1080 SNOWBOARDING", NULL, 0, fz, 7,
                fz_want, 3);
 
     const char *pj64[] = {
